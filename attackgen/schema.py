@@ -64,41 +64,88 @@ TROOPS = (
     ("Barb", "Barbarian", 1), ("SBarb", "Super Barbarian", 5),
     ("Arch", "Archer", 1), ("SArch", "Super Archer", 12),
     ("Giant", "Giant", 5), ("SGiant", "Super Giant", 10),
-    ("Gobl", "Goblin", 1), ("SGobl", "Sneaky Goblin", 3),
-    ("Wall", "Wall Breaker", 2), ("SWall", "Super Wall Breaker", 8),
+    ("Goblin", "Goblin", 1), ("SGoblin", "Sneaky Goblin", 3),
+    ("WallB", "Wall Breaker", 2), ("SWallB", "Super Wall Breaker", 8),
     ("Ball", "Balloon", 5), ("RBall", "Rocket Balloon", 8),
-    ("Wiza", "Wizard", 4), ("SWiza", "Super Wizard", 10),
+    ("Wiz", "Wizard", 4), ("SWiz", "Super Wizard", 10),
     ("Heal", "Healer", 14), ("Drag", "Dragon", 20), ("SDrag", "Super Dragon", 40),
-    ("Pekk", "P.E.K.K.A", 25), ("BabyD", "Baby Dragon", 10),
-    ("InfernoD", "Inferno Dragon", 15), ("Mine", "Miner", 6), ("SMine", "Super Miner", 24),
+    ("PEKKA", "P.E.K.K.A", 25), ("BabyD", "Baby Dragon", 10),
+    ("InfernoD", "Inferno Dragon", 15), ("Miner", "Miner", 6), ("SMiner", "Super Miner", 24),
     ("EDrag", "Electro Dragon", 30), ("Yeti", "Yeti", 18), ("SYeti", "Super Yeti", 35),
-    ("RDrag", "Dragon Rider", 25), ("ETitan", "Electro Titan", 32),
-    ("RootR", "Root Rider", 20), ("Throw", "Thrower", 16), ("MeteorG", "Meteor Golem", 40),
+    ("RDrag", "Rider Dragon", 25), ("ETitan", "Electro Titan", 32),
+    ("RootR", "Root Rider", 20), ("Thrower", "Thrower", 16), ("MeteorG", "Meteor Golem", 40),
     ("Mini", "Minion", 2), ("SMini", "Super Minion", 12),
     ("Hogs", "Hog Rider", 5), ("SHogs", "Super Hog Rider", 12),
     ("Valk", "Valkyrie", 8), ("SValk", "Super Valkyrie", 20),
-    ("Gole", "Golem", 30), ("Witc", "Witch", 12), ("SWitc", "Super Witch", 40),
-    ("Lava", "Lava Hound", 30), ("IceH", "Ice Hound", 40),
-    ("Bowl", "Bowler", 6), ("SBowl", "Super Bowler", 30),
-    ("IceG", "Ice Golem", 15), ("Hunt", "Headhunter", 6),
-    ("AppWard", "Apprentice Warden", 20), ("Druid", "Druid", 16),
-    ("Furn", "Furnace", 18), ("RuinW", "Ruin Witch", 26),
+    ("Golem", "Golem", 30), ("Witch", "Witch", 12), ("SWitch", "Super Witch", 40),
+    ("LavaH", "Lava Hound", 30), ("IceH", "Ice Hound", 40),
+    ("Bowler", "Bowler", 6), ("SBowler", "Super Bowler", 30),
+    ("IceG", "Ice Golem", 15), ("Hunter", "Headhunter", 6),
+    ("AppWarden", "Apprentice Warden", 20), ("Druid", "Druid", 16),
+    ("Furnace", "Furnace", 18), ("RuinW", "Ruin Witch", 26),
     ("Debt", "Debt Collector", 4), ("ERider", "Elephant Rider", 24),
     ("GGiant", "Giant Giant", 50), ("KANE", "KANE", 75),
     ("YEET", "YEETer", 45), ("Disarmer", "The Disarmer", 60),
-    ("YUnder", "Yeti Undertaker", 80), ("Kicker", "Barbarian Kicker", 12),
-    ("GThrow", "Giant Thrower", 15), ("MOMMA", "M.O.M.M.A", 100),
-    ("Broom", "Broom Witch", 20), ("MECHA", "MECHA", 10),
+    ("YetiU", "Yeti Undertaker", 80), ("BKicker", "Barbarian Kicker", 12),
+    ("GThrower", "Giant Thrower", 15), ("MOMMA", "M.O.M.M.A", 100),
+    ("BroomW", "Broom Witch", 20), ("MECHA", "MECHA", 10),
     ("IceMini", "Ice Minion", 4), ("IceWiz", "Ice Wizard", 4),
     ("PartyWiz", "Party Wizard", 4), ("COOKIE", "COOKIE", 10),
-    ("Fire", "Firecracker", 10), ("RamR", "Ram Rider", 12),
+    ("FireC", "Firecracker", 10), ("RamR", "Ram Rider", 12),
     ("RoyalG", "Royal Ghost", 8), ("PBarb", "Pumpkin Barbarian", 1),
     ("Barcher", "Barcher", 3), ("HogWiz", "Hog Wizard", 7),
-    ("Lavaloon", "Lavaloon", 21), ("TThrow", "Totem Thrower", 28),
+    ("Lavaloon", "Lavaloon", 21), ("TThrower", "Totem Thrower", 28),
     ("WitchG", "Witch Golem", 41), ("GiantS", "Giant Skeleton", 20),
-    ("SBarrel", "Skeleton Barrel", 5), ("ADrag", "Azure Dragon", 40),
+    ("SkBarrel", "Skeleton Barrel", 5), ("ADrag", "Azure Dragon", 40),
     ("GDrag", "Golden Dragon", 100),
+    ("BashB", "Bash Buck", 0), ("FYeti", "Frost Yeti", 0),
 )
+
+# Housing space 0 = not known yet.
+SQUADS = (
+    ("BarchSquad", "Barch Squad", 0),
+    ("GiWiSquad", "Giant Wizard Squad", 0),
+    ("WallBSquad", "Wall Breaker Squad", 0),
+    ("MiniSquad", "Minion Squad", 0),
+    ("BallSquad", "Balloon Squad", 0),
+    ("GoWiSquad", "Golem Witch Squad", 0),
+    ("HogSquad", "Hog Rider Squad", 0),
+    ("MinerSquad", "Miner Squad", 0),
+    ("HealSquad", "Healer Squad", 0),
+    ("PTSquad", "P.E.K.K.A Titan Squad", 0),
+    ("DragSquad", "Dragons Squad", 0),
+    ("BabyDSquad", "Baby Dragon Squad", 0),
+)
+
+# Short names used by earlier MyBot versions; still accepted when opening files.
+OLD_NAMES = {
+    "Gobl": "Goblin",
+    "SGobl": "SGoblin",
+    "Wall": "WallB",
+    "SWall": "SWallB",
+    "Wiza": "Wiz",
+    "SWiza": "SWiz",
+    "Pekk": "PEKKA",
+    "Mine": "Miner",
+    "SMine": "SMiner",
+    "Throw": "Thrower",
+    "Gole": "Golem",
+    "Witc": "Witch",
+    "SWitc": "SWitch",
+    "Lava": "LavaH",
+    "Bowl": "Bowler",
+    "SBowl": "SBowler",
+    "Hunt": "Hunter",
+    "AppWard": "AppWarden",
+    "Furn": "Furnace",
+    "YUnder": "YetiU",
+    "Kicker": "BKicker",
+    "GThrow": "GThrower",
+    "Broom": "BroomW",
+    "Fire": "FireC",
+    "TThrow": "TThrower",
+    "SBarrel": "SkBarrel",
+}
 
 SPELLS = (
     ("LSpell", "Lightning", 1), ("HSpell", "Heal", 2), ("RSpell", "Rage", 2),
@@ -111,8 +158,8 @@ SPELLS = (
 )
 
 HEROES = (
-    ("King", "Barbarian King"), ("Queen", "Archer Queen"), ("Prince", "Minion Prince"),
-    ("Warden", "Grand Warden"), ("Champion", "Royal Champion"), ("Duke", "Dragon Duke"),
+    ("King", "Barbarian King"), ("Queen", "Archer Queen"), ("Prince", "Royal Prince"),
+    ("Warden", "Grand Warden"), ("Champion", "Royal Champion"), ("Duke", "Duke Dragon"),
 )
 
 SIEGES = (
@@ -130,6 +177,8 @@ def unit_catalog() -> dict[str, dict]:
     catalog: dict[str, dict] = {}
     for short, name, space in TROOPS:
         catalog[short] = {"name": name, "kind": "troop", "space": space}
+    for short, name, space in SQUADS:
+        catalog[short] = {"name": name, "kind": "troop", "space": space}
     for short, name, space in SPELLS:
         catalog[short] = {"name": name, "kind": "spell", "space": space}
     for short, name in HEROES:
@@ -146,6 +195,7 @@ UNITS = unit_catalog()
 # AutoIt compares strings case insensitively with "=", so the bot accepts any
 # casing of a short name. The lookup table mirrors that behaviour.
 _UNITS_BY_LOWER = {short.lower(): short for short in UNITS}
+_UNITS_BY_LOWER.update({old.lower(): new for old, new in OLD_NAMES.items()})
 
 
 def lookup_unit(value: str) -> str | None:

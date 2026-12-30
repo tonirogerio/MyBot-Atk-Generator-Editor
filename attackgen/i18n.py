@@ -16,7 +16,7 @@ LANGUAGES = {"pt": "Português (BR)", "en": "English"}
 # UI strings
 # --------------------------------------------------------------------------- #
 UI = {
-    "app_title": {"en": "MyBot ATK GENERATOR - Tony R0XX", "pt": "MyBot ATK GENERATOR - Tony R0XX"},
+    "app_title": {"en": "MyBot ATK GENERATOR v1.1 - Tony R0XX", "pt": "MyBot ATK GENERATOR v1.1 - Tony R0XX"},
     "app_subtitle": {"en": "Creation and editing of CSV scripts for MyBot", "pt": "Criação e edição de scripts CSV para o MyBot"},
     "menu_file": {"en": "File", "pt": "Arquivo"},
     "menu_edit": {"en": "Edit", "pt": "Editar"},

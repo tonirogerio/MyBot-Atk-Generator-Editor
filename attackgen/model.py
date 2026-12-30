@@ -31,12 +31,13 @@ class Make:
     random_x: int = 0
     random_y: int = 0
     building: str = ""
+    extra: list = field(default_factory=list)
 
     def cells(self) -> list[str]:
         return [
             "MAKE", self.vector, self.side, str(self.points), str(self.add_tiles),
             self.versus, str(self.random_x), str(self.random_y), self.building,
-        ]
+        ] + self.extra
 
 
 @dataclass
@@ -49,12 +50,13 @@ class Drop:
     delay_points: str = "128"
     delay_change: str = "0"
     sleep_after: str = "16-32"
+    extra: list = field(default_factory=list)
 
     def cells(self) -> list[str]:
         return [
             "DROP", self.vectors, self.index, self.quantity, self.unit,
             self.delay_points, self.delay_change, self.sleep_after,
-        ]
+        ] + self.extra
 
 
 @dataclass
@@ -62,9 +64,10 @@ class Wait:
     kind: ClassVar[str] = "WAIT"
     duration: str = "3000"
     conditions: str = ""
+    extra: list = field(default_factory=list)
 
     def cells(self) -> list[str]:
-        return ["WAIT", self.duration, self.conditions]
+        return ["WAIT", self.duration, self.conditions] + self.extra
 
 
 @dataclass

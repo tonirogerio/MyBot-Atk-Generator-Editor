@@ -25,9 +25,10 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QAction, QBrush, QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtCore import QPointF, QRectF, QSettings, Qt, Signal
+from PySide6.QtGui import QAction, QBrush, QColor, QFont, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -63,17 +64,18 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
-from attackgen.emitter import write
-from attackgen.geometry import building_anchor, diamond_corners, drop_points
+from attackgen.emitter import render, write
+from attackgen.geometry import MAIN_SIDES, Point, building_anchor, diamond_corners, drop_points
 from attackgen.i18n import Translator
 from attackgen.model import Drop, Make, Note, Recalc, Script, Wait
 from attackgen.parser import parse_file
-from attackgen.schema import BUILDINGS, SIDES, UNITS, VERSUS, WAIT_CONDITIONS, TROOPS, SPELLS, HEROES, SIEGES, SPECIAL_UNITS
+from attackgen.schema import BUILDINGS, SIDES, UNITS, VERSUS, WAIT_CONDITIONS, TROOPS, SQUADS, SPELLS, HEROES, SIEGES, SPECIAL_UNITS
 from attackgen.templates import get_all_templates, save_template
 from attackgen.validate import validate
 
 # CSV/Attack lives two folders above this package (attack-generator/attackgen).
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_PROJECT_ROOT = (Path(sys.executable).parent if getattr(sys, "frozen", False)
+                 else Path(__file__).resolve().parents[2])
 _DEFAULT_DIR = _PROJECT_ROOT / "CSV" / "Attack"
 
 BRAND = "MyBot ATK GEN by Tony R0XX"
@@ -248,6 +250,7 @@ class PropertyEditor(QWidget):
     """Form that edits the currently selected command in place."""
 
     changed = Signal()
+    aboutToChange = Signal()
 
     def __init__(self, i18n: Translator, parent=None):
         super().__init__(parent)
@@ -358,6 +361,8 @@ class PropertyEditor(QWidget):
             self._form.addRow(self._label(name), unit_widget)
         else:
             combo = QComboBox()
+            if value not in options:
+                options = [value, *options]  # never hide what the file holds
             combo.addItems(options)
             combo.setEditable(editable)
             combo.setCurrentText(value)
@@ -368,6 +373,9 @@ class PropertyEditor(QWidget):
     def _set(self, name: str, value) -> None:
         if self._command is None:
             return
+        if getattr(self._command, name) == value:
+            return
+        self.aboutToChange.emit()
         setattr(self._command, name, value)
         self.changed.emit()
 
@@ -377,6 +385,7 @@ class PropertyEditor(QWidget):
         # Troops
         for short, name, space in TROOPS:
             options.append(short)
+        options += [short for short, _name, _space in SQUADS]
         # Spells
         for short, name, space in SPELLS:
             options.append(short)
@@ -470,6 +479,7 @@ class UnitComboWidget(QWidget):
         # Categorized sections
         categories = [
             ("Tropas", TROOPS),
+            ("Esquadrões", SQUADS),
             ("Feitiços", SPELLS),
             ("Heróis", HEROES),
             ("Sieges", SIEGES),
@@ -546,6 +556,10 @@ class PreviewCanvas(QWidget):
         self._pan = QPointF(0.0, 0.0)
         self._dragging = False
         self._drag_start = QPointF(0.0, 0.0)
+        self._corner: str | None = None
+        self.corners = diamond_corners()
+        self.main_side = "BOTTOM-RIGHT"
+        self.background = None
 
     def set_script(self, script: Script) -> None:
         self._script = script
@@ -578,32 +592,48 @@ class PreviewCanvas(QWidget):
         self._zoom = new_zoom
         self.update()
 
+    def _points(self, make):
+        return drop_points(make.side, make.points, make.add_tiles, make.versus,
+                           self.main_side, self.corners)
+
+    def set_main_side(self, side: str) -> None:
+        self.main_side = side
+        self.update()
+
+    def set_background(self, pixmap) -> None:
+        self.background = pixmap
+        self.update()
+
+    def reset_redline(self) -> None:
+        self.corners = diamond_corners()
+        self.update()
+
     def mousePressEvent(self, event) -> None:  # noqa: N802
+        pos = event.position()
         if event.button() in (Qt.MiddleButton, Qt.RightButton):
             self._dragging = True
-            self._drag_start = event.position() - self._pan
+            self._drag_start = pos - self._pan
             return
-            
-        if event.button() != Qt.LeftButton or not self._script:
+        if event.button() != Qt.LeftButton:
             return
-            
-        pos = event.position()
         to_screen = self._mapper()
 
-        # Check each vector's points
-        for make in self._script.makes():
+        def near(point) -> bool:
+            d = pos - to_screen(point)
+            return d.x() ** 2 + d.y() ** 2 <= self._point_radius ** 2
+
+        for name, corner in self.corners.items():
+            if near(corner):
+                self._corner = name
+                return
+        for make in self._script.makes() if self._script else []:
             letter = make.vector.strip().upper()
             if self._visible is not None and letter not in self._visible:
                 continue
-            points = [to_screen(p) for p in drop_points(make.side, make.points, make.add_tiles)]
-            for idx, pt in enumerate(points, start=1):
-                dx = pos.x() - pt.x()
-                dy = pos.y() - pt.y()
-                if dx * dx + dy * dy <= self._point_radius * self._point_radius:
+            for idx, point in enumerate(self._points(make), start=1):
+                if near(point):
                     self.pointClicked.emit(letter, idx)
                     return
-
-        super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         if self._dragging:
@@ -613,32 +643,33 @@ class PreviewCanvas(QWidget):
             
         # Emit coordinates in map space (860x732 base)
         pos = event.position()
-        width, height = self.width(), self.height()
-        base_scale_x = width / 860.0
-        base_scale_y = height / 732.0
-        
-        map_x = (pos.x() - self._pan.x()) / (base_scale_x * self._zoom)
-        map_y = (pos.y() - self._pan.y()) / (base_scale_y * self._zoom)
-        self.mouseCoords.emit(map_x, map_y)
+        point = self._to_game(pos)
+        if self._corner:
+            self.corners[self._corner] = point
+            self.update()
+        self.mouseCoords.emit(point.x, point.y)
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._corner = None
         if event.button() in (Qt.MiddleButton, Qt.RightButton):
             self._dragging = False
             return
         super().mouseReleaseEvent(event)
 
+    def _transform(self):
+        """Uniform scale (keeps the 860x732 aspect), centred, then zoom/pan."""
+        base = min(self.width() / 860.0, self.height() / 732.0)
+        offset = QPointF((self.width() - 860 * base) / 2, (self.height() - 732 * base) / 2)
+        return base * self._zoom, offset * self._zoom + self._pan
+
+    def _to_game(self, pos) -> Point:
+        scale, origin = self._transform()
+        return Point((pos.x() - origin.x()) / scale, (pos.y() - origin.y()) / scale)
+
     def _mapper(self):
-        width, height = self.width(), self.height()
-        base_scale_x = width / 860.0
-        base_scale_y = height / 732.0
-
-        def to_screen(point) -> QPointF:
-            x = point.x * base_scale_x * self._zoom + self._pan.x()
-            y = point.y * base_scale_y * self._zoom + self._pan.y()
-            return QPointF(x, y)
-
-        return to_screen
+        scale, origin = self._transform()
+        return lambda p: QPointF(p.x * scale, p.y * scale) + origin
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         painter = QPainter(self)
@@ -654,7 +685,15 @@ class PreviewCanvas(QWidget):
             painter.drawLine(0, y, self.width(), y)
 
         to_screen = self._mapper()
-        corners = diamond_corners()
+        if self.background is not None:
+            area = QRectF(to_screen(Point(0, 0)), to_screen(Point(860, 732)))
+            painter.drawPixmap(area, self.background, QRectF(self.background.rect()))
+        corners = self.corners
+        for corner in corners.values():
+            painter.setPen(QPen(QColor(255, 255, 255), 1))
+            painter.setBrush(QBrush(QColor(229, 83, 75)))
+            painter.drawRect(QRectF(to_screen(corner) - QPointF(5, 5), to_screen(corner) + QPointF(5, 5)))
+        painter.setBrush(Qt.NoBrush)
         polygon = [to_screen(corners[key]) for key in ("top", "right", "bottom", "left")]
         painter.setPen(QPen(QColor(229, 83, 75), 2, Qt.DashLine))
         painter.drawPolygon(QPolygonF(polygon))
@@ -677,7 +716,7 @@ class PreviewCanvas(QWidget):
             else:
                 color = base
 
-            points = [to_screen(p) for p in drop_points(make.side, make.points, make.add_tiles)]
+            points = [to_screen(p) for p in self._points(make)]
             if len(points) >= 2:
                 painter.setPen(QPen(color, 3 if (dim and letter in self._highlight) else 2))
                 for a, b in zip(points, points[1:]):
@@ -707,28 +746,7 @@ class PreviewCanvas(QWidget):
             painter.setPen(QPen(QColor(160, 0, 0), 2))
             painter.drawEllipse(anchor, 7, 7)
             painter.setFont(QFont("Consolas", 7))
-            painter.drawText(anchor + QPointF(10, 4), make.building)
-
-    def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() != Qt.LeftButton or not self._script:
-            return
-        pos = event.position()
-        to_screen = self._mapper()
-
-        # Check each vector's points
-        for make in self._script.makes():
-            letter = make.vector.strip().upper()
-            if self._visible is not None and letter not in self._visible:
-                continue
-            points = [to_screen(p) for p in drop_points(make.side, make.points, make.add_tiles)]
-            for idx, pt in enumerate(points, start=1):
-                dx = pos.x() - pt.x()
-                dy = pos.y() - pt.y()
-                if dx * dx + dy * dy <= self._point_radius * self._point_radius:
-                    self.pointClicked.emit(letter, idx)
-                    return
-
-        super().mousePressEvent(event)
+            painter.drawText(anchor + QPointF(10, 4), f"{make.building} (ilustrativo)")
 
 
 class VectorLegend(QGroupBox):
@@ -1103,6 +1121,13 @@ class MainWindow(QMainWindow):
         # Canvas controls
         self._act_reset_view = QAction(self, shortcut="Home", triggered=self._reset_canvas_view)
         toolbar.addAction(self._act_reset_view)
+        toolbar.addWidget(QLabel(" Lado atacado: "))
+        self._side_combo = QComboBox()
+        self._side_combo.addItems(list(MAIN_SIDES))
+        self._side_combo.currentTextChanged.connect(lambda v: self.preview.set_main_side(v))
+        toolbar.addWidget(self._side_combo)
+        toolbar.addAction(QAction("Screenshot…", self, triggered=self._load_screenshot))
+        toolbar.addAction(QAction("Resetar linha", self, triggered=lambda: self.preview.reset_redline()))
         toolbar.addSeparator()
         
         self._language_button = QPushButton()
@@ -1122,6 +1147,7 @@ class MainWindow(QMainWindow):
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         self.tree = QTreeWidget()
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setColumnWidth(0, 44)
         self.tree.setColumnWidth(1, 96)
         self.tree.currentItemChanged.connect(self._on_select)
@@ -1172,6 +1198,8 @@ class MainWindow(QMainWindow):
         # Canvas - takes all remaining space
         self.preview = PreviewCanvas()
         self.preview.pointClicked.connect(self._on_canvas_point_clicked)
+        self.preview.mouseCoords.connect(
+            lambda x, y: self.statusBar().showMessage(f"x={x:.0f}  y={y:.0f}", 2000))
         center_layout.addWidget(self.preview, 1)
 
         splitter.addWidget(center)
@@ -1199,7 +1227,8 @@ class MainWindow(QMainWindow):
         # Properties panel (bottom) - was below canvas before
         self.props = PropertyEditor(self.i18n)
         self.props._main_script = self.script  # Reference for vector selector
-        self.props.changed.connect(self._on_property_changed)
+        self.props.aboutToChange.connect(self._push_undo)
+        self.props.changed.connect(self._on_command_edited)
         props_scroll = QScrollArea()
         props_scroll.setWidgetResizable(True)
         props_scroll.setWidget(self.props)
@@ -1316,9 +1345,43 @@ class MainWindow(QMainWindow):
         self._refresh_validation()
 
     # ------------------------------------------------------------- actions ---
+    def _commit_edits(self) -> None:
+        focused = QApplication.focusWidget()
+        if isinstance(focused, QLineEdit):
+            focused.clearFocus()  # fires editingFinished
+
+    def _mark_clean(self) -> None:
+        self._saved_text = render(self.script)
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._update_undo_redo_actions()
+
+    def _confirm_discard(self) -> bool:
+        self._commit_edits()
+        if render(self.script) == getattr(self, "_saved_text", render(Script())):
+            return True
+        answer = QMessageBox.question(
+            self, "Alterações não salvas", "Salvar as alterações antes de continuar?",
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+        if answer == QMessageBox.Save:
+            return self._save_file()
+        return answer == QMessageBox.Discard
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        event.accept() if self._confirm_discard() else event.ignore()
+
+    def _load_screenshot(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Screenshot do jogo (860x732)", "",
+                                              "Imagens (*.png *.jpg *.jpeg *.bmp)")
+        if path:
+            self.preview.set_background(QPixmap(path))
+
     def _new_script(self) -> None:
+        if not self._confirm_discard():
+            return
         self.script = Script(name="NewAttack")
         self.current_file = None
+        self._mark_clean()
         self._rebuild_tree()
         self._refresh_validation()
 
@@ -1417,15 +1480,20 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Modelo '{name}' excluído", 4000)
 
     def _load_template(self, name: str) -> None:
+        if not self._confirm_discard():
+            return
         builder = get_all_templates()[name]
         self.script = builder(name)
         self.current_file = None
+        self._mark_clean()
         self._rebuild_tree()
         self._refresh_validation()
 
     def _open_file(self) -> None:
+        if not self._confirm_discard():
+            return
         path, _ = QFileDialog.getOpenFileName(
-            self, self.i18n.tr("action_open"), str(_DEFAULT_DIR), "CSV (*.csv)"
+            self, self.i18n.tr("action_open"), str(self._csv_dir()), "CSV (*.csv)"
         )
         if path:
             self._load_file(Path(path))
@@ -1438,28 +1506,48 @@ class MainWindow(QMainWindow):
         except Exception as error:  # noqa: BLE001 - surface any parse failure
             QMessageBox.critical(self, self.i18n.tr("action_open"), str(error))
             return
+        self._remember_dir(path)
+        self._mark_clean()
         self._rebuild_tree()
         self._refresh_validation()
 
-    def _save_file(self) -> None:
-        if self.current_file is None:
-            self._save_file_as()
-            return
-        write(self.script, str(self.current_file))
-        self.statusBar().showMessage(f"Saved {self.current_file}", 4000)
+    def _csv_dir(self) -> Path:
+        saved = QSettings("T-R0XX", "AttackGen").value("csv_dir", "")
+        return Path(saved) if saved and Path(saved).is_dir() else _DEFAULT_DIR
 
-    def _save_file_as(self) -> None:
-        _DEFAULT_DIR.mkdir(parents=True, exist_ok=True)
-        suggested = str(_DEFAULT_DIR / f"{self.script.name}.csv")
+    def _remember_dir(self, path: Path) -> None:
+        QSettings("T-R0XX", "AttackGen").setValue("csv_dir", str(path.parent))
+
+    def _write_to(self, path: Path) -> bool:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write(self.script, str(path))
+        except OSError as error:
+            QMessageBox.critical(self, self.i18n.tr("action_save"), str(error))
+            return False
+        self.current_file = path
+        self.script.name = path.stem
+        self._saved_text = render(self.script)
+        self._remember_dir(path)
+        self.statusBar().showMessage(f"Salvo: {path}", 4000)
+        return True
+
+    def _save_file(self) -> bool:
+        self._commit_edits()
+        if self.current_file is None:
+            return self._save_file_as()
+        return self._write_to(self.current_file)
+
+    def _save_file_as(self) -> bool:
+        self._commit_edits()
+        suggested = str(self._csv_dir() / f"{self.script.name}.csv")
         path, _ = QFileDialog.getSaveFileName(
-            self, self.i18n.tr("action_save_as"), suggested, "CSV (*.csv)"
-        )
+            self, self.i18n.tr("action_save_as"), suggested, "CSV (*.csv)")
         if not path:
-            return
-        self.current_file = Path(path)
-        self.script.name = self.current_file.stem
-        write(self.script, str(self.current_file))
-        self.statusBar().showMessage(f"Saved {self.current_file}", 4000)
+            return False
+        if not path.lower().endswith(".csv"):
+            path += ".csv"
+        return self._write_to(Path(path))
 
     def _save_as_template(self) -> None:
         name, ok = QInputDialog.getText(self, self.i18n.tr("action_save_template"), "Template name:", text=self.script.name)
@@ -1558,15 +1646,6 @@ class MainWindow(QMainWindow):
                 drop.index = str(point_idx)
                 self._on_command_edited()
 
-    def _on_property_changed(self) -> None:
-        """Called when a property is edited - push undo on first change."""
-        if not hasattr(self, '_editing_command'):
-            self._editing_command = None
-        if self._editing_command != self._current:
-            self._push_undo()
-            self._editing_command = self._current
-        self._on_command_edited()
-
     def _apply_visibility(self) -> None:
         self.preview.set_visible(self.legend.visible_letters())
 
@@ -1620,7 +1699,7 @@ class MainWindow(QMainWindow):
         if not items:
             return
         import copy
-        self._clipboard = [copy.deepcopy(item.command) for item in items if isinstance(item, CommandItem)]
+        self._clipboard = [copy.deepcopy(item.command) for item in sorted(items, key=lambda i: i.index)]
         self._act_paste.setEnabled(len(self._clipboard) > 0)
         self.statusBar().showMessage(f"{len(self._clipboard)} comando(s) copiado(s)", 2000)
 
@@ -1637,6 +1716,7 @@ class MainWindow(QMainWindow):
             self.script.commands.insert(insert_idx, copy.deepcopy(cmd))
             insert_idx += 1
         self._rebuild_tree()
+        self._refresh_validation()
         self.statusBar().showMessage(f"{len(self._clipboard)} comando(s) colado(s)", 2000)
 
     def _duplicate_commands(self) -> None:
@@ -1649,11 +1729,12 @@ class MainWindow(QMainWindow):
         current = self.tree.currentItem()
         if isinstance(current, CommandItem):
             insert_idx = current.index + 1
-        for item in items:
+        for item in sorted(items, key=lambda i: i.index):
             if isinstance(item, CommandItem):
                 self.script.commands.insert(insert_idx, copy.deepcopy(item.command))
                 insert_idx += 1
         self._rebuild_tree()
+        self._refresh_validation()
         self.statusBar().showMessage(f"{len(items)} comando(s) duplicado(s)", 2000)
 
     def _reset_canvas_view(self) -> None:
@@ -1670,6 +1751,8 @@ class MainWindow(QMainWindow):
         self._apply_visibility()
         self._current = None
         self._selected_index = None
+        if hasattr(self, "props"):
+            self.props.set_command(None)
         # Update property editor's script reference for vector selector
         if hasattr(self, 'props'):
             self.props._main_script = self.script

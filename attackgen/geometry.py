@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 # A typical main village diamond, close to the reference used by
 # ConvertInternalExternArea().
-DIAMOND = {"left": 70, "right": 790, "top": 50, "bottom": 620}
+DIAMOND = {"left": 70, "right": 790, "top": 60, "bottom": 605}
 
 # Relative side name -> fixed edge, for the default approach side
 # (BOTTOM-RIGHT). Mirrors __AttackCSV_ApplyMainSideAliases().
@@ -30,27 +30,27 @@ SIDE_TO_EDGE = {
     "BACK-RIGHT": "TOP-LEFT-UP",
 }
 
-# Edge -> the two diamond corners it runs between, ordered so index 1 is the
-# corner end and the last index is the middle of the side.
-EDGE_CORNERS = {
-    "TOP-LEFT-UP": ("left", "top"),
-    "TOP-LEFT-DOWN": ("left", "top"),
-    "TOP-RIGHT-UP": ("right", "top"),
-    "TOP-RIGHT-DOWN": ("right", "top"),
-    "BOTTOM-LEFT-UP": ("left", "bottom"),
-    "BOTTOM-LEFT-DOWN": ("left", "bottom"),
-    "BOTTOM-RIGHT-UP": ("right", "bottom"),
-    "BOTTOM-RIGHT-DOWN": ("right", "bottom"),
+# Sides for each attacked corner, in the order of SIDE_TO_EDGE's keys
+# (ParseAttackCSV.au3).
+MAIN_SIDES = {
+    "BOTTOM-RIGHT": ("BR-D", "BR-U", "TR-D", "TR-U", "BL-D", "BL-U", "TL-D", "TL-U"),
+    "BOTTOM-LEFT": ("BL-U", "BL-D", "BR-D", "BR-U", "TL-D", "TL-U", "TR-U", "TR-D"),
+    "TOP-LEFT": ("TL-U", "TL-D", "BL-U", "BL-D", "TR-U", "TR-D", "BR-U", "BR-D"),
+    "TOP-RIGHT": ("TR-D", "TR-U", "TL-U", "TL-D", "BR-U", "BR-D", "BL-D", "BL-U"),
+}
+_NAMES = {"BR": "BOTTOM-RIGHT", "BL": "BOTTOM-LEFT", "TR": "TOP-RIGHT", "TL": "TOP-LEFT",
+          "U": "UP", "D": "DOWN"}
+
+# MakeDropPoints.au3 walks these right-to-left; all others left-to-right.
+_RIGHT_TO_LEFT = {
+    ("TOP-LEFT-DOWN", "INT-EXT"), ("TOP-LEFT-UP", "EXT-INT"),
+    ("TOP-RIGHT-DOWN", "EXT-INT"), ("TOP-RIGHT-UP", "INT-EXT"),
+    ("BOTTOM-LEFT-DOWN", "EXT-INT"), ("BOTTOM-LEFT-UP", "INT-EXT"),
+    ("BOTTOM-RIGHT-DOWN", "INT-EXT"), ("BOTTOM-RIGHT-UP", "EXT-INT"),
 }
 
-# Direction that points out of the base for each corner. add_tiles moves the
-# drop point along this diagonal, matching MakeDropPoints().
-OUTWARD = {
-    "TOP-LEFT": (-1, -1),
-    "TOP-RIGHT": (1, -1),
-    "BOTTOM-LEFT": (-1, 1),
-    "BOTTOM-RIGHT": (1, 1),
-}
+OUTWARD = {"TOP-LEFT": (-1, -1), "TOP-RIGHT": (1, -1),
+           "BOTTOM-LEFT": (-1, 1), "BOTTOM-RIGHT": (1, 1)}
 
 PIXELS_PER_TILE = 8
 
@@ -62,41 +62,60 @@ class Point:
 
 
 def diamond_corners() -> dict[str, Point]:
+    """Default reference redline; the editor lets the user drag it."""
     mid_x = (DIAMOND["left"] + DIAMOND["right"]) / 2
     mid_y = (DIAMOND["top"] + DIAMOND["bottom"]) / 2
-    return {
-        "top": Point(mid_x, DIAMOND["top"]),
-        "right": Point(DIAMOND["right"], mid_y),
-        "bottom": Point(mid_x, DIAMOND["bottom"]),
-        "left": Point(DIAMOND["left"], mid_y),
-    }
+    return {"top": Point(mid_x, DIAMOND["top"]), "right": Point(DIAMOND["right"], mid_y),
+            "bottom": Point(mid_x, DIAMOND["bottom"]), "left": Point(DIAMOND["left"], mid_y)}
 
 
-def drop_points(side: str, count: int, add_tiles: int) -> list[Point]:
-    """Evenly spaced points along one side, shifted by add_tiles.
+def edge_for(side: str, main_side: str = "BOTTOM-RIGHT") -> str:
+    keys = list(SIDE_TO_EDGE)
+    side = side.strip().upper()
+    code = MAIN_SIDES[main_side][keys.index(side) if side in keys else 0]
+    quadrant, half = code.split("-")
+    return f"{_NAMES[quadrant]}-{_NAMES[half]}"
 
-    Positive add_tiles moves the points outside the base, negative moves them
-    inside, at 8 pixels per tile. This is the same offset the bot applies.
-    """
-    edge = SIDE_TO_EDGE.get(side, "BOTTOM-RIGHT-DOWN")
-    corner_name, middle_name = EDGE_CORNERS[edge]
-    corners = diamond_corners()
-    start = corners[corner_name]
-    end = corners[middle_name]
-    corner = edge.rsplit("-", 1)[0]
-    direction = OUTWARD[corner]
-    offset = add_tiles * PIXELS_PER_TILE
 
+def _inside_outer(x: float, y: float) -> bool:
+    """isInsideDiamondRedArea(): the bot's outer deploy limit (5 px slack)."""
+    dx = max(0.0, abs(x - 430) - 5)
+    dy = max(0.0, abs(y - 332.5) - 5)
+    return dx / 395 + dy / 295.5 <= 1 and 0 < x <= 859 and 0 <= y <= 626
+
+
+def drop_points(side: str, count: int, add_tiles: int, versus: str = "INT-EXT",
+                main_side: str = "BOTTOM-RIGHT", corners=None) -> list[Point]:
+    """Drop points in the same order the bot numbers them."""
+    corners = corners or diamond_corners()
+    edge = edge_for(side, main_side)
+    quadrant, half = edge.rsplit("-", 1)
+    vertical, horizontal = (part.lower() for part in quadrant.split("-"))
+    a, b = corners[horizontal], corners[vertical]
+    middle = Point((a.x + b.x) / 2, (a.y + b.y) / 2)
+    # UP is the half ending at the higher of the two vertices.
+    higher, lower = sorted((a, b), key=lambda p: p.y)
+    end = higher if half == "UP" else lower
+    start, stop = sorted((middle, end), key=lambda p: p.x)
+    versus = versus.strip().upper()
+    if versus == "IGNORE":
+        versus = "EXT-INT"
+    if (edge, versus) in _RIGHT_TO_LEFT:
+        start, stop = stop, start
+
+    ox, oy = OUTWARD[quadrant]
+    sign = 1 if add_tiles > 0 else -1
     count = max(1, count)
     points = []
     for step in range(count):
-        fraction = (step + 0.5) / count
-        points.append(
-            Point(
-                start.x + (end.x - start.x) * fraction + direction[0] * offset,
-                start.y + (end.y - start.y) * fraction + direction[1] * offset,
-            )
-        )
+        f = (step + 0.5) / count
+        x = start.x + (stop.x - start.x) * f
+        y = start.y + (stop.y - start.y) * f
+        for u in range(PIXELS_PER_TILE * abs(add_tiles), -1, -1):
+            px, py = x + ox * sign * u, y + oy * sign * u
+            if _inside_outer(px, py):
+                break
+        points.append(Point(px, py))
     return points
 
 

@@ -37,7 +37,7 @@ pyinstaller ^
     --strip ^
     --upx-dir=%UPX_DIR% ^
     --icon=icon.ico ^
-    --name=MyBot_ATK_GEN ^
+    --name=MyBot_ATK_GEN_v1.1 ^
     --exclude-module=tkinter ^
     --exclude-module=matplotlib ^
     --exclude-module=numpy ^
@@ -80,12 +80,12 @@ if errorlevel 1 (
 )
 
 echo [4/4] Verificando resultado...
-if exist "dist\MyBot_ATK_GEN.exe" (
+if exist "dist\MyBot_ATK_GEN_v1.1.exe" (
     echo.
     echo ============================================================================
-    echo SUCESSO! Executavel criado em: dist\MyBot_ATK_GEN.exe
+    echo SUCESSO! Executavel criado em: dist\MyBot_ATK_GEN_v1.1.exe
     echo Tamanho: 
-    for %%F in (dist\MyBot_ATK_GEN.exe) do echo %%~zF bytes
+    for %%F in (dist\MyBot_ATK_GEN_v1.1.exe) do echo %%~zF bytes
     echo ============================================================================
     echo.
     echo Dicas para evitar falsos positivos:
