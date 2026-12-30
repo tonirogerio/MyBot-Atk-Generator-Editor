@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .model import Drop, Make, Script, Wait
+from .model import Drop, Make, Raw, Script, Wait
 from .schema import BUILDINGS, SIDES, VERSUS, WAIT_CONDITIONS, lookup_unit, suggest_unit
 
 
@@ -37,6 +37,10 @@ def validate(script: Script) -> list[Problem]:
             problems.extend(_check_drop(index, command, defined))
         elif isinstance(command, Wait):
             problems.extend(_check_wait(index, command))
+        elif isinstance(command, Raw):
+            word = command.raw.split("|", 1)[0].strip().upper()
+            if word in ("MAKE", "DROP", "WAIT", "RECALC") and command.raw.count("|") < 7:
+                problems.append(Problem(index, "error", f"{word} line has fewer than 8 cells and is ignored by the bot"))
 
     return problems
 
@@ -134,7 +138,7 @@ def _range_or_number(value: str, allow_zero: bool = False) -> bool:
     if len(parts) > 2:
         return False
     floor = 0 if allow_zero else 1
-    return all(part.strip().isdigit() and int(part) >= floor for part in parts if part.strip())
+    return all(part.strip().isdigit() and int(part) >= floor for part in parts)
 
 
 def _range_or_list(value: str) -> bool:

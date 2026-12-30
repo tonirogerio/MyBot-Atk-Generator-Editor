@@ -16,4 +16,4 @@ dev = ["pytest", "matplotlib"]
 
 [project.scripts]
 attackgen = "attackgen.cli:main"
-attackgen-ui = "attackgen.desktop_app:main"
+attackgen-ui = "attackgen.ui_main:main"

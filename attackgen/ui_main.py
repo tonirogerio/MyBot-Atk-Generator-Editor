@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSlider,
     QSpinBox,
     QSplitter,
     QStyle,
@@ -66,10 +67,12 @@ from PySide6.QtWidgets import (
 )
 
 from attackgen.emitter import render, write
-from attackgen.geometry import MAIN_SIDES, Point, building_anchor, diamond_corners, drop_points
+from attackgen.geometry import (
+    MAIN_SIDES, Point, building_anchor, diamond_corners, drop_points, nearest_drop,
+)
 from attackgen.i18n import Translator
 from attackgen.model import Drop, Make, Note, Recalc, Script, Wait
-from attackgen.parser import parse_file
+from attackgen.parser import parse, parse_file
 from attackgen.schema import BUILDINGS, SIDES, UNITS, VERSUS, WAIT_CONDITIONS, TROOPS, SQUADS, SPELLS, HEROES, SIEGES, SPECIAL_UNITS
 from attackgen.templates import get_all_templates, save_template, templates_dir
 from attackgen.validate import validate
@@ -541,6 +544,7 @@ class PreviewCanvas(QWidget):
 
     pointClicked = Signal(str, int)  # vector letter, point index (1-based)
     mouseCoords = Signal(float, float) # canvas coordinates
+    spellMarked = Signal(float, float)  # game coordinates
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -558,9 +562,11 @@ class PreviewCanvas(QWidget):
         self._dragging = False
         self._drag_start = QPointF(0.0, 0.0)
         self._corner: str | None = None
-        self.corners = diamond_corners()
+        self.corners = self._load_corners()
+        self.mark_mode = False
         self.main_side = "BOTTOM-RIGHT"
         self.background = None
+        self.background_opacity = 1.0
 
     def set_script(self, script: Script) -> None:
         self._script = script
@@ -597,6 +603,23 @@ class PreviewCanvas(QWidget):
         return drop_points(make.side, make.points, make.add_tiles, make.versus,
                            self.main_side, self.corners)
 
+    @staticmethod
+    def _load_corners():
+        corners = diamond_corners()
+        settings = QSettings("T-R0XX", "AttackGen")
+        for name in corners:
+            try:
+                x, y = str(settings.value(f"redline/{name}", "")).split(";")
+                corners[name] = Point(float(x), float(y))
+            except ValueError:
+                pass  # not calibrated yet
+        return corners
+
+    def _save_corners(self) -> None:
+        settings = QSettings("T-R0XX", "AttackGen")
+        for name, point in self.corners.items():
+            settings.setValue(f"redline/{name}", f"{point.x};{point.y}")
+
     def set_main_side(self, side: str) -> None:
         self.main_side = side
         self.update()
@@ -605,7 +628,12 @@ class PreviewCanvas(QWidget):
         self.background = pixmap
         self.update()
 
+    def set_background_opacity(self, opacity: float) -> None:
+        self.background_opacity = max(0.0, min(1.0, opacity))
+        self.update()
+
     def reset_redline(self) -> None:
+        QSettings("T-R0XX", "AttackGen").remove("redline")
         self.corners = diamond_corners()
         self.update()
 
@@ -627,6 +655,11 @@ class PreviewCanvas(QWidget):
             if near(corner):
                 self._corner = name
                 return
+        if self.mark_mode:
+            target = self._to_game(pos)
+            if 0 <= target.x <= 860 and 0 <= target.y <= 732:
+                self.spellMarked.emit(target.x, target.y)
+            return
         for make in self._script.makes() if self._script else []:
             letter = make.vector.strip().upper()
             if self._visible is not None and letter not in self._visible:
@@ -652,6 +685,8 @@ class PreviewCanvas(QWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._corner:
+            self._save_corners()
         self._corner = None
         if event.button() in (Qt.MiddleButton, Qt.RightButton):
             self._dragging = False
@@ -687,8 +722,15 @@ class PreviewCanvas(QWidget):
 
         to_screen = self._mapper()
         if self.background is not None:
-            area = QRectF(to_screen(Point(0, 0)), to_screen(Point(860, 732)))
+            # Keep the image aspect: fit and centre it inside the 860x732 space.
+            w, h = self.background.width(), self.background.height()
+            fit = min(860 / w, 732 / h)
+            left, top = (860 - w * fit) / 2, (732 - h * fit) / 2
+            area = QRectF(to_screen(Point(left, top)), to_screen(Point(left + w * fit, top + h * fit)))
+            painter.save()
+            painter.setOpacity(self.background_opacity)
             painter.drawPixmap(area, self.background, QRectF(self.background.rect()))
+            painter.restore()
         corners = self.corners
         for corner in corners.values():
             painter.setPen(QPen(QColor(255, 255, 255), 1))
@@ -867,9 +909,7 @@ class VectorLegend(QGroupBox):
             self._empty.setText(self.i18n.tr("legend_empty"))
 
     def set_makes(self, makes) -> None:
-        previous = None
-        if self._checks:
-            previous = {letter for letter, check in self._checks.items() if check.isChecked()}
+        hidden = {letter for letter, check in self._checks.items() if not check.isChecked()}
 
         # Clear existing rows.
         if not self.horizontal:
@@ -918,8 +958,7 @@ class VectorLegend(QGroupBox):
             row_layout.addWidget(swatch)
 
             check = QCheckBox(f"{letter}")
-            checked = True if previous is None else (letter in previous)
-            check.setChecked(checked)
+            check.setChecked(letter not in hidden)
             check.stateChanged.connect(lambda _state=0: self.visibilityChanged.emit())
             row_layout.addWidget(check)
 
@@ -1147,6 +1186,17 @@ class MainWindow(QMainWindow):
         self._side_combo.currentTextChanged.connect(lambda v: self.preview.set_main_side(v))
         toolbar.addWidget(self._side_combo)
         toolbar.addAction(QAction("Screenshot…", self, triggered=self._load_screenshot))
+        toolbar.addWidget(QLabel(" Opacidade: "))
+        self._opacity_slider = QSlider(Qt.Horizontal)
+        self._opacity_slider.setRange(0, 100)
+        self._opacity_slider.setValue(100)
+        self._opacity_slider.setFixedWidth(100)
+        self._opacity_slider.valueChanged.connect(
+            lambda v: self.preview.set_background_opacity(v / 100.0))
+        toolbar.addWidget(self._opacity_slider)
+        self._act_mark = QAction("Marcar feitiço", self, checkable=True)
+        self._act_mark.toggled.connect(lambda on: setattr(self.preview, "mark_mode", on))
+        toolbar.addAction(self._act_mark)
         toolbar.addAction(QAction("Resetar linha", self, triggered=lambda: self.preview.reset_redline()))
         toolbar.addSeparator()
         
@@ -1218,6 +1268,7 @@ class MainWindow(QMainWindow):
         # Canvas - takes all remaining space
         self.preview = PreviewCanvas()
         self.preview.pointClicked.connect(self._on_canvas_point_clicked)
+        self.preview.spellMarked.connect(self._on_spell_marked)
         self.preview.mouseCoords.connect(
             lambda x, y: self.statusBar().showMessage(f"x={x:.0f}  y={y:.0f}", 2000))
         center_layout.addWidget(self.preview, 1)
@@ -1461,6 +1512,10 @@ class MainWindow(QMainWindow):
         if not ok or not new_name.strip() or new_name.strip() == old_name:
             return
         
+        if any(ch in '<>:"/\\|?*' for ch in new_name):
+            QMessageBox.warning(self, "Erro", "Nome de modelo inválido.")
+            return
+
         folder = templates_dir()
         old_path = folder / f"{old_name}.json"
         new_path = folder / f"{new_name.strip()}.json"
@@ -1600,29 +1655,31 @@ class MainWindow(QMainWindow):
             self.tree.setCurrentItem(last)
         self._refresh_validation()
 
+    def _selected_rows(self) -> list[int]:
+        return sorted(item.index for item in self.tree.selectedItems())
+
     def _delete_selected(self) -> None:
-        item = self.tree.currentItem()
-        if not isinstance(item, CommandItem):
+        rows = self._selected_rows()
+        if not rows:
             return
         self._push_undo()
-        self.script.commands.pop(item.index)
+        for row in reversed(rows):
+            self.script.commands.pop(row)
         self._rebuild_tree()
         self._refresh_validation()
 
     def _move_selected(self, offset: int) -> None:
-        item = self.tree.currentItem()
-        if not isinstance(item, CommandItem):
-            return
-        target = item.index + offset
-        if not 0 <= target < len(self.script.commands):
+        rows = self._selected_rows()
+        commands = self.script.commands
+        if not rows or rows[0] + offset < 0 or rows[-1] + offset >= len(commands):
             return
         self._push_undo()
-        commands = self.script.commands
-        commands[item.index], commands[target] = commands[target], commands[item.index]
+        for row in (rows if offset < 0 else reversed(rows)):
+            commands[row], commands[row + offset] = commands[row + offset], commands[row]
         self._rebuild_tree()
-        moved = self.tree.topLevelItem(target)
-        if moved:
-            self.tree.setCurrentItem(moved)
+        self.tree.setCurrentItem(self.tree.topLevelItem(rows[0] + offset))
+        for row in rows:
+            self.tree.topLevelItem(row + offset).setSelected(True)
         self._refresh_validation()
 
     def _on_select(self, current, _previous) -> None:
@@ -1679,6 +1736,36 @@ class MainWindow(QMainWindow):
                 drop.index = str(point_idx)
                 self._on_command_edited()
 
+    def _on_spell_marked(self, x: float, y: float) -> None:
+        spells = [f"{short} - {name}" for short, name, _space in SPELLS]
+        choice, ok = QInputDialog.getItem(self, "Marcar feitiço", "Feitiço:", spells, 0, False)
+        if ok:
+            self._add_spell_at(Point(x, y), choice.split(" ", 1)[0])
+
+    def _add_spell_at(self, target: Point, spell: str) -> None:
+        used = {name for name in self.script.vector_names()}
+        letter = next((c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if c not in used), None)
+        side, tiles, index, distance = nearest_drop(target, self.preview.main_side, self.preview.corners)
+        # Reuse an identical vector instead of spending another letter.
+        same = next((m for m in self.script.makes()
+                     if (m.side, m.points, m.add_tiles, m.versus, m.random_x, m.random_y, m.building)
+                     == (side, 10, tiles, "INT-EXT", 0, 0, "")), None)
+        if same is None and letter is None:
+            QMessageBox.warning(self, "Marcar feitiço", "Não há letra de vetor livre (A-Z).")
+            return
+        self._push_undo()
+        commands = self.script.commands
+        if same is None:
+            first_drop = next((i for i, c in enumerate(commands) if isinstance(c, Drop)), len(commands))
+            commands.insert(first_drop, Make(letter, side, 10, tiles, "INT-EXT"))
+        else:
+            letter = same.vector
+        commands.append(Drop(letter, str(index), "1", spell, "128", "0", "16-32"))
+        self._rebuild_tree()
+        self._refresh_validation()
+        self.statusBar().showMessage(
+            f"{spell}: vetor {letter}, ponto {index} (diferença de {distance:.0f} px do clique)", 8000)
+
     def _apply_visibility(self) -> None:
         self.preview.set_visible(self.legend.visible_letters())
 
@@ -1733,13 +1820,18 @@ class MainWindow(QMainWindow):
             return
         import copy
         self._clipboard = [copy.deepcopy(item.command) for item in sorted(items, key=lambda i: i.index)]
-        self._act_paste.setEnabled(len(self._clipboard) > 0)
+        QApplication.clipboard().setText(render(Script(commands=self._clipboard)))
+        self._act_paste.setEnabled(True)
         self.statusBar().showMessage(f"{len(self._clipboard)} comando(s) copiado(s)", 2000)
 
     def _paste_commands(self) -> None:
-        if not hasattr(self, '_clipboard') or not self._clipboard:
-            return
         import copy
+        # Accept CSV lines copied from another window or a text editor.
+        external = parse(QApplication.clipboard().text()).commands
+        if any(c.kind != "RAW" for c in external):
+            self._clipboard = external
+        if not getattr(self, "_clipboard", None):
+            return
         self._push_undo()
         insert_idx = len(self.script.commands)
         current = self.tree.currentItem()

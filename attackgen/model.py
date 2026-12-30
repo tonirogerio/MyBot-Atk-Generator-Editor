@@ -93,6 +93,7 @@ class Raw:
 class Script:
     name: str = "NewAttack"
     commands: list = field(default_factory=list)
+    encoding: str = "utf-8"  # encoding of the file it was read from
 
     def makes(self) -> list[Make]:
         return [c for c in self.commands if isinstance(c, Make)]

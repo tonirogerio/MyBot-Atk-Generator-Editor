@@ -25,8 +25,14 @@ def render(script: Script) -> str:
 
 
 def write(script: Script, path: str) -> None:
-    with open(path, "w", encoding="utf-8", newline="\r\n") as handle:
-        handle.write(render(script))
+    text = render(script)
+    encoding = script.encoding
+    try:
+        text.encode(encoding)
+    except UnicodeEncodeError:
+        encoding = "utf-8"
+    with open(path, "w", encoding=encoding, newline="\r\n") as handle:
+        handle.write(text)
 
 
 def _row(cells: list[str]) -> str:

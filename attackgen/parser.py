@@ -48,12 +48,16 @@ def parse(text: str, name: str = "") -> Script:
 def parse_file(path: str) -> Script:
     with open(path, "rb") as handle:
         data = handle.read()
+    encoding = "utf-8"
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:  # ANSI files written on Windows
         text = data.decode("cp1252", errors="replace")
+        encoding = "cp1252"
     name = re.sub(r"\.csv$", "", path.replace("\\", "/").rsplit("/", 1)[-1])
-    return parse(text, name)
+    script = parse(text, name)
+    script.encoding = encoding
+    return script
 
 
 def _extra(cells: list[str], start: int) -> list[str]:

@@ -119,6 +119,24 @@ def drop_points(side: str, count: int, add_tiles: int, versus: str = "INT-EXT",
     return points
 
 
+def nearest_drop(target: Point, main_side: str = "BOTTOM-RIGHT", corners=None):
+    """Closest MAKE/DROP combination to a clicked point of the preview.
+
+    Returns (side, add_tiles, index, distance_px). The CSV format has no x/y,
+    so this is the best approximation relative to the redline.
+    """
+    best = None
+    for side in SIDE_TO_EDGE:
+        for tiles in range(-40, 11):
+            points = drop_points(side, 10, tiles, "INT-EXT", main_side, corners)
+            for index, point in enumerate(points, start=1):
+                # On ties prefer the offset closest to the redline.
+                key = (round(math.hypot(point.x - target.x, point.y - target.y), 1), abs(tiles))
+                if best is None or key < best[0]:
+                    best = (key, side, tiles, index)
+    return best[1], best[2], best[3], best[0][0]
+
+
 def building_anchor(name: str) -> Point:
     """A plausible position for a defence, used only for the preview.
 

@@ -3,9 +3,13 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from attackgen.emitter import render
+from attackgen.emitter import render, write
+from attackgen.geometry import drop_points, nearest_drop
+from attackgen.model import Script, Wait
 from attackgen.parser import parse, parse_file
 from attackgen.templates import TEMPLATES
 from attackgen.validate import validate
@@ -13,6 +17,10 @@ from attackgen.validate import validate
 REAL_SCRIPT = Path(__file__).resolve().parents[2] / "CSV" / "Attack" / "PHMOD-MeteorMayhem.csv"
 
 
+needs_real = pytest.mark.skipif(not REAL_SCRIPT.exists(), reason="production CSV not in repo")
+
+
+@needs_real
 def test_real_script_is_caught_bugs() -> None:
     """The production script has four unit names the bot silently ignores.
 
@@ -25,6 +33,7 @@ def test_real_script_is_caught_bugs() -> None:
     assert len(script.makes()) == 11
 
 
+@needs_real
 def test_round_trip_keeps_commands() -> None:
     original = parse_file(str(REAL_SCRIPT))
     again = parse(render(original), "roundtrip")
@@ -52,6 +61,26 @@ def test_case_insensitive_units() -> None:
         )
     )
     assert not [p for p in validate(script) if p.severity == "error"]
+
+
+def test_incomplete_and_empty_rows_are_errors() -> None:
+    assert validate(parse("DROP|A|1|1|King|128|0"))
+    assert validate(Script(commands=[Wait(duration="")]))
+
+
+def test_ansi_file_keeps_encoding(tmp_path) -> None:
+    path = tmp_path / "a.csv"
+    path.write_bytes("NOTE  |ataque aéreo\r\n".encode("cp1252"))
+    write(parse_file(str(path)), str(path))
+    assert path.read_bytes() == "NOTE  |ataque aéreo\r\n".encode("cp1252")
+
+
+def test_nearest_drop_matches_its_own_point() -> None:
+    target = drop_points("FRONT-LEFT", 10, -12)[3]
+    side, tiles, index, distance = nearest_drop(target)
+    assert distance < 1
+    point = drop_points(side, 10, tiles)[index - 1]
+    assert abs(point.x - target.x) < 1 and abs(point.y - target.y) < 1
 
 
 if __name__ == "__main__":
