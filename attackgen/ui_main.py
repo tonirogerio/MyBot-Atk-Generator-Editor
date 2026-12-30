@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QInputDialog,
@@ -70,7 +71,7 @@ from attackgen.i18n import Translator
 from attackgen.model import Drop, Make, Note, Recalc, Script, Wait
 from attackgen.parser import parse_file
 from attackgen.schema import BUILDINGS, SIDES, UNITS, VERSUS, WAIT_CONDITIONS, TROOPS, SQUADS, SPELLS, HEROES, SIEGES, SPECIAL_UNITS
-from attackgen.templates import get_all_templates, save_template
+from attackgen.templates import get_all_templates, save_template, templates_dir
 from attackgen.validate import validate
 
 # CSV/Attack lives two folders above this package (attack-generator/attackgen).
@@ -85,7 +86,7 @@ def _build_header_html(i18n: Translator) -> str:
     title = i18n.tr("app_title")
     subtitle = i18n.tr("app_subtitle")
     # Color only "Tony R0XX" in blue, rest in white
-    main_part = "MyBot ATK GENERATOR - "
+    main_part = "MyBot ATK GENERATOR v1.1 - "
     author_part = "Tony R0XX"
     return (
         "<div style='font-size:19px; font-weight:800; letter-spacing:0.4px; color:#e6edf3;'>"
@@ -749,6 +750,47 @@ class PreviewCanvas(QWidget):
             painter.drawText(anchor + QPointF(10, 4), f"{make.building} (ilustrativo)")
 
 
+class WrapRow(QWidget):
+    """Lays its items out in as many lines as the width requires."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._items: list[QWidget] = []
+        self._columns = 0
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(8)
+        self._grid.setVerticalSpacing(2)
+        self._grid.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.setMinimumWidth(1)  # never push the side panels
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+
+    def set_items(self, items: list[QWidget]) -> None:
+        for old in self._items:
+            self._grid.removeWidget(old)
+            old.hide()
+            old.deleteLater()
+        self._items = items
+        self._columns = 0
+        self._reflow()
+
+    def _reflow(self) -> None:
+        if not self._items:
+            return
+        cell = max(item.sizeHint().width() for item in self._items) + 8
+        columns = max(1, self.width() // cell)
+        if columns == self._columns:
+            return
+        self._columns = columns
+        for index, item in enumerate(self._items):
+            self._grid.addWidget(item, index // columns, index % columns)
+            item.show()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._reflow()
+
+
 class VectorLegend(QGroupBox):
     """Show / hide each vector so overlapping lines can be separated.
     
@@ -782,10 +824,8 @@ class VectorLegend(QGroupBox):
             outer.addSpacing(6)
 
             # Direct horizontal layout - NO scroll area, just flows naturally
-            self._rows = QHBoxLayout()
-            self._rows.setContentsMargins(0, 0, 0, 0)
-            self._rows.setSpacing(8)
-            outer.addLayout(self._rows, 1)
+            self._wrap = WrapRow()
+            outer.addWidget(self._wrap, 1)
         else:
             # Original vertical layout for dock
             buttons = QHBoxLayout()
@@ -832,11 +872,12 @@ class VectorLegend(QGroupBox):
             previous = {letter for letter, check in self._checks.items() if check.isChecked()}
 
         # Clear existing rows.
-        while self._rows.count():
-            item = self._rows.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        if not self.horizontal:
+            while self._rows.count():
+                widget = self._rows.takeAt(0).widget()
+                if widget is not None:
+                    widget.deleteLater()
+        items = []
         self._checks.clear()
         self._infos.clear()
 
@@ -853,6 +894,8 @@ class VectorLegend(QGroupBox):
             if not self.horizontal:
                 self._empty.show()
                 self._rows.addStretch()
+            if self.horizontal:
+                self._wrap.set_items([])
             return
 
         if not self.horizontal:
@@ -881,10 +924,13 @@ class VectorLegend(QGroupBox):
             row_layout.addWidget(check)
 
             self._checks[letter] = check
-            self._rows.addWidget(row)
+            if self.horizontal:
+                items.append(row)
+            else:
+                self._rows.addWidget(row)
 
         if self.horizontal:
-            self._rows.addStretch()
+            self._wrap.set_items(items)
 
     def _set_all(self, checked: bool) -> None:
         for check in self._checks.values():
@@ -987,10 +1033,10 @@ class TemplateDialog(QDialog):
                 if path.endswith('.zip'):
                     import zipfile
                     with zipfile.ZipFile(path, 'r') as zf:
-                        zf.extractall(Path(__file__).resolve().parents[1] / "templates")
+                        zf.extractall(templates_dir())
                 else:
                     import shutil
-                    dest = Path(__file__).resolve().parents[1] / "templates" / Path(path).name
+                    dest = templates_dir() / Path(path).name
                     shutil.copy2(path, dest)
                 self._all_templates = get_all_templates()
                 self._populate_list()
@@ -1012,33 +1058,7 @@ class TemplateDialog(QDialog):
                 import json
                 builder = self._all_templates[name]
                 script = builder(name)
-                data = {
-                    "name": name,
-                    "commands": [
-                        {
-                            "kind": c.kind,
-                            "vector": getattr(c, "vector", ""),
-                            "side": getattr(c, "side", ""),
-                            "points": getattr(c, "points", 0),
-                            "add_tiles": getattr(c, "add_tiles", 0),
-                            "versus": getattr(c, "versus", ""),
-                            "random_x": getattr(c, "random_x", 0),
-                            "random_y": getattr(c, "random_y", 0),
-                            "building": getattr(c, "building", ""),
-                            "vectors": getattr(c, "vectors", ""),
-                            "index": getattr(c, "index", ""),
-                            "quantity": getattr(c, "quantity", ""),
-                            "unit": getattr(c, "unit", ""),
-                            "delay_points": getattr(c, "delay_points", ""),
-                            "delay_change": getattr(c, "delay_change", ""),
-                            "sleep_after": getattr(c, "sleep_after", ""),
-                            "duration": getattr(c, "duration", 0),
-                            "conditions": getattr(c, "conditions", ""),
-                            "text": getattr(c, "text", ""),
-                        }
-                        for c in script.commands
-                    ]
-                }
+                data = {"name": name, "csv": render(script)}
                 if path.endswith('.zip'):
                     import zipfile
                     with zipfile.ZipFile(path, 'w') as zf:
@@ -1429,9 +1449,9 @@ class MainWindow(QMainWindow):
         """Open the templates folder in file explorer."""
         import subprocess
         from pathlib import Path
-        templates_dir = Path(__file__).resolve().parents[1] / "templates"
-        templates_dir.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["explorer", str(templates_dir)], shell=True)
+        folder = templates_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["explorer", str(folder)], shell=True)
 
     def _rename_template(self, old_name: str) -> None:
         """Rename a user template."""
@@ -1441,9 +1461,9 @@ class MainWindow(QMainWindow):
         if not ok or not new_name.strip() or new_name.strip() == old_name:
             return
         
-        templates_dir = Path(__file__).resolve().parents[1] / "templates"
-        old_path = templates_dir / f"{old_name}.json"
-        new_path = templates_dir / f"{new_name.strip()}.json"
+        folder = templates_dir()
+        old_path = folder / f"{old_name}.json"
+        new_path = folder / f"{new_name.strip()}.json"
         
         if not old_path.exists():
             QMessageBox.warning(self, "Erro", "Modelo não encontrado.")
@@ -1472,8 +1492,8 @@ class MainWindow(QMainWindow):
         if reply != QMessageBox.Yes:
             return
         
-        templates_dir = Path(__file__).resolve().parents[1] / "templates"
-        path = templates_dir / f"{name}.json"
+        folder = templates_dir()
+        path = folder / f"{name}.json"
         if path.exists():
             path.unlink()
             self._refresh_template_list(self.template_list)
@@ -1550,12 +1570,25 @@ class MainWindow(QMainWindow):
         return self._write_to(Path(path))
 
     def _save_as_template(self) -> None:
-        name, ok = QInputDialog.getText(self, self.i18n.tr("action_save_template"), "Template name:", text=self.script.name)
-        if not ok or not name.strip():
+        self._commit_edits()
+        name, ok = QInputDialog.getText(
+            self, self.i18n.tr("action_save_template"), "Nome do modelo:", text=self.script.name)
+        name = name.strip()
+        if not ok or not name:
             return
-        save_template(name.strip(), self.script)
+        if (templates_dir() / f"{name}.json").exists():
+            answer = QMessageBox.question(
+                self, "Modelo existente", f"Substituir o modelo '{name}'?",
+                QMessageBox.Yes | QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
+        try:
+            save_template(name, self.script)
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, "Erro", str(error))
+            return
         self._refresh_template_list(self.template_list)
-        self.statusBar().showMessage(f"Template '{name}' saved", 4000)
+        self.statusBar().showMessage(f"Modelo '{name}' salvo", 4000)
 
     # ------------------------------------------------------------ editing ---
     def _add_command(self, command) -> None:

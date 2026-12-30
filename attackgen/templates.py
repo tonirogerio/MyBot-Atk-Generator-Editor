@@ -11,7 +11,9 @@ import json
 import sys
 from pathlib import Path
 
-from .model import Drop, Make, Note, Script, Wait
+from .emitter import render
+from .model import Drop, Make, Note, Recalc, Script, Wait
+from .parser import parse
 
 
 def meteor_mayhem(name: str = "MeteorMayhem") -> Script:
@@ -142,91 +144,69 @@ _BUILTIN_TEMPLATES = {
     "Queen Charge Hybrid": queen_charge,
 }
 
-# User templates folder
-_TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "templates"
+# User templates folder: next to the .exe when frozen, never inside _MEIPASS.
+_BASE_DIR = (Path(sys.executable).parent if getattr(sys, "frozen", False)
+             else Path(__file__).resolve().parents[1])
+_TEMPLATES_DIR = _BASE_DIR / "templates"
+
+# Used by cli.py and the tests.
+TEMPLATES = _BUILTIN_TEMPLATES
+
+
+def templates_dir() -> Path:
+    _TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
+    return _TEMPLATES_DIR
+
+
+def _from_json(data: dict, name: str) -> Script:
+    if "csv" in data:
+        return parse(data["csv"], name)
+    # Older format: a list of commands.
+    classes = {"MAKE": Make, "DROP": Drop, "WAIT": Wait, "NOTE": Note, "RECALC": Recalc}
+    script = Script(name=name)
+    for item in data["commands"]:
+        cls = classes.get(str(item.get("kind", "")).upper())
+        if cls is None:
+            continue
+        keys = cls.__dataclass_fields__
+        values = {k: v for k, v in item.items() if k in keys and k != "kind"}
+        for key in ("points", "add_tiles", "random_x", "random_y"):
+            if key in values:
+                values[key] = int(values[key])
+        script.commands.append(cls(**values))
+    return script
 
 
 def _load_user_templates() -> dict:
-    """Load custom templates from the templates folder."""
     templates = {}
-    if not _TEMPLATES_DIR.exists():
-        _TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
-        return templates
-    for path in _TEMPLATES_DIR.glob("*.json"):
+    for path in templates_dir().glob("*.json"):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            name = data.get("name", path.stem)
-            commands = data.get("commands", [])
-            if commands:
-                def make_builder(commands=commands):
-                    script = Script(name=name)
-                    for c in commands:
-                        kind = c.get("kind", "").upper()
-                        if kind == "MAKE":
-                            script.commands.append(Make(
-                                vector=c.get("vector", "A"),
-                                side=c.get("side", "FRONT-LEFT"),
-                                points=int(c.get("points", 10)),
-                                add_tiles=int(c.get("add_tiles", 0)),
-                                versus=c.get("versus", "INT-EXT"),
-                                random_x=int(c.get("random_x", 0)),
-                                random_y=int(c.get("random_y", 0)),
-                                building=c.get("building", ""),
-                            ))
-                        elif kind == "DROP":
-                            script.commands.append(Drop(
-                                vectors=c.get("vectors", "A"),
-                                index=c.get("index", "1"),
-                                quantity=c.get("quantity", "1"),
-                                unit=c.get("unit", "Barb"),
-                                delay_points=c.get("delay_points", "128"),
-                                delay_change=c.get("delay_change", "0"),
-                                sleep_after=c.get("sleep_after", "16-32"),
-                            ))
-                        elif kind == "WAIT":
-                            script.commands.append(Wait(
-                                duration=c.get("duration", "3000"),
-                                conditions=c.get("conditions", ""),
-                            ))
-                        elif kind == "NOTE":
-                            script.commands.append(Note(text=c.get("text", "")))
-                        elif kind == "RECALC":
-                            script.commands.append(Recalc())
-                    return script
-                templates[name] = make_builder
-        except Exception:
-            pass
+            _from_json(data, path.stem)  # skip broken files
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+
+        def builder(name, data=data):
+            return _from_json(data, name)
+
+        templates[path.stem] = builder
     return templates
 
 
 def get_all_templates() -> dict:
-    """Return merged dict of built-in + user templates."""
-    result = dict(_BUILTIN_TEMPLATES)
-    result.update(_load_user_templates())
+    """Built-in templates plus the user's own."""
+    result = _load_user_templates()
+    result.update(_BUILTIN_TEMPLATES)
     return result
 
 
 def save_template(name: str, script: Script) -> Path:
-    """Save a script as a user template JSON file."""
-    _TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
-    path = _TEMPLATES_DIR / f"{name}.json"
-    data = {
-        "name": name,
-        "commands": [
-            {"kind": c.kind} | (
-                {"vector": c.vector, "side": c.side, "points": c.points,
-                 "add_tiles": c.add_tiles, "versus": c.versus,
-                 "random_x": c.random_x, "random_y": c.random_y,
-                 "building": c.building} if isinstance(c, Make) else
-                {"vectors": c.vectors, "index": c.index, "quantity": c.quantity,
-                 "unit": c.unit, "delay_points": c.delay_points,
-                 "delay_change": c.delay_change, "sleep_after": c.sleep_after} if isinstance(c, Drop) else
-                {"duration": c.duration, "conditions": c.conditions} if isinstance(c, Wait) else
-                {"text": c.text} if isinstance(c, Note) else
-                {} if isinstance(c, Recalc) else {}
-            )
-            for c in script.commands
-        ],
-    }
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    """Save the script as CSV text inside a JSON file (nothing is lost)."""
+    if not name or any(ch in '<>:"/\\|?*' for ch in name):
+        raise ValueError('Nome inválido. Não use < > : " / \\ | ? *')
+    if name in _BUILTIN_TEMPLATES:
+        raise ValueError("Esse nome é de um modelo padrão. Escolha outro.")
+    path = templates_dir() / f"{name}.json"
+    data = {"name": name, "csv": render(script)}
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     return path

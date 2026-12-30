@@ -68,7 +68,6 @@ pyinstaller ^
     --hidden-import=attackgen.i18n ^
     --hidden-import=attackgen.cli ^
     --hidden-import=attackgen.ui_main ^
-    --add-data="templates;templates" ^
     --add-data="icon.ico;." ^
     main.py
 
